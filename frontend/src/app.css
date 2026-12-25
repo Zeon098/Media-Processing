@@ -1,0 +1,3 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark,.dark *));
+@layer base{button,select,input{border:1px solid #8886;border-radius:4px;padding:4px 8px}td,th{padding:6px;border-bottom:1px solid #8884;text-align:left}h2{font-size:1.4rem;font-weight:600;margin:12px 0}}

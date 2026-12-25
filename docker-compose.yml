@@ -1,0 +1,34 @@
+x-app: &app
+  build: .
+  image: mediaflow
+  restart: unless-stopped
+  environment:
+    REDIS_URL: redis://redis:6379/0
+    DATABASE_URL: postgresql+psycopg2://mf:${POSTGRES_PASSWORD:-localonly}@db/mf
+    DATA_DIR: /data
+    APP_PASSWORD: ${APP_PASSWORD:-}
+    AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-}
+    WHISPER_MODEL: ${WHISPER_MODEL:-tiny}
+  volumes: [media:/data]
+  depends_on:
+    redis: {condition: service_healthy}
+    db: {condition: service_healthy}
+x-worker: &worker
+  <<: *app
+  command: sh -c 'WORKER_ID=$$HOSTNAME celery -A app.tasks worker -Q high_priority_queue,image_queue,audio_queue,video_queue,celery -c $${CONCURRENCY:-1} -n $$HOSTNAME@%h -l info'
+services:
+  api:
+    <<: *app
+    ports: ["127.0.0.1:8000:8000"]
+  worker1: {<<: *worker, hostname: worker1}
+  worker2: {<<: *worker, hostname: worker2}
+  worker3: {<<: *worker, hostname: worker3}
+  redis:
+    image: redis:7-alpine
+    healthcheck: {test: [CMD, redis-cli, ping], interval: 3s}
+  db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: mf, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-localonly}", POSTGRES_DB: mf}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck: {test: [CMD, pg_isready, -U, mf], interval: 3s}
+volumes: {media: {}, pg: {}}
