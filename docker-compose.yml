@@ -8,6 +8,7 @@ x-app: &app
     DATA_DIR: /data
     APP_PASSWORD: ${APP_PASSWORD:-}
     AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-}
+    AZURE_CONTAINER: ${AZURE_CONTAINER:-media}
     WHISPER_MODEL: ${WHISPER_MODEL:-tiny}
   volumes: [media:/data]
   depends_on:

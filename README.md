@@ -14,7 +14,11 @@ Merge and compare take several files at once; video merge drops audio. Transcrip
 
 The React UI is built by Docker. Set APP_PASSWORD to require login (user admin). High priority jobs use their own queue, which workers read first.
 
-Limits: subtasks are child rows of the jobs table; the initial migration creates tables from the models; login is one shared password without HTTPS.
+Limits: subtasks are child rows of the jobs table; the initial migration creates tables from the models; local Compose login is one shared password without HTTPS.
+
+## Azure deployment
+
+For a cost-conscious single-VM deployment that reuses Docker Compose, see [deploy/azure/README.md](./deploy/azure/README.md). It provisions a Linux VM with SSH-key access, restricts SSH by source IP, and uses Caddy for HTTPS. This is not a highly available configuration and Azure charges apply.
 
 ## Using the UI
 
