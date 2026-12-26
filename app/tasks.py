@@ -120,7 +120,9 @@ def run(self,i):
 @celery.task(bind=True,max_retries=2)
 def segment(self,i,src,a,b,step):
     def work():
-        f=E.detect_segment(src,a,b,step); done(i,{"frames":len(f)}); return f
+        parent=get(i).parent
+        confidence=get(parent).params.get("confidence",0.35) if parent else 0.35
+        f=E.detect_segment(src,a,b,step,confidence); done(i,{"frames":len(f)}); return f
     return guard(self,i,work)
 
 @celery.task
@@ -129,7 +131,8 @@ def merge(parts,i,info):
     for f in frames: n=E.track(f["objects"],prev,n); prev=f["objects"]
     counts={}
     for o in {o["id"]:o for f in frames for o in f["objects"]}.values(): counts[o["label"]]=counts.get(o["label"],0)+1
-    done(i,{**info,"step":get(i).params.get("value") or 0.5,"frames":frames,"counts":counts})
+    params=get(i).params
+    done(i,{**info,"step":params.get("value") or 0.5,"confidence":params.get("confidence",0.35),"frames":frames,"counts":counts})
 
 @celery.task
 def unit(): E.burn()

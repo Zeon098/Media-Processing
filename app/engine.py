@@ -15,6 +15,15 @@ def detect(img,thr=0.35):
     st=np.array(st)[:,None]; xy=(out[:,:2]+grid)*st; wh=np.exp(out[:,2:4])*st
     sc=out[:,4:5]*out[:,5:]; cls=sc.argmax(1); conf=sc.max(1)
     boxes=np.hstack([xy-wh/2,wh])/r
+    right=np.clip(boxes[:,0]+boxes[:,2],0,w)
+    bottom=np.clip(boxes[:,1]+boxes[:,3],0,h)
+    boxes[:,0]=np.clip(boxes[:,0],0,w)
+    boxes[:,1]=np.clip(boxes[:,1],0,h)
+    boxes[:,2]=right-boxes[:,0]
+    boxes[:,3]=bottom-boxes[:,1]
+    valid=(boxes[:,2]>0)&(boxes[:,3]>0)
+    boxes,conf,cls=boxes[valid],conf[valid],cls[valid]
+    if not len(boxes): return []
     keep=cv2.dnn.NMSBoxesBatched(boxes.tolist(),conf.tolist(),cls.tolist(),thr,0.45)
     return [{"label":NAMES[cls[i]],"confidence":float(conf[i]),"box":[round(float(v)) for v in boxes[i]]} for i in np.array(keep).flatten()]
 
@@ -58,7 +67,10 @@ def image_op(src,out,p):
     if op=="metadata":
         from PIL import ExifTags
         o=Image.open(src); res.update(format=o.format,mode=o.mode,exif={str(ExifTags.TAGS.get(k,k)):str(x)[:100] for k,x in o.getexif().items()})
-    if op=="detect": res["detections"]=detect(cv2.cvtColor(np.array(im.convert("RGB")),cv2.COLOR_RGB2BGR))
+    if op=="detect":
+        confidence=float(p.get("confidence") or 0.35)
+        res["confidence"]=confidence
+        res["detections"]=detect(cv2.cvtColor(np.array(im.convert("RGB")),cv2.COLOR_RGB2BGR),confidence)
     if op=="ocr":
         import pytesseract; res["text"]=pytesseract.image_to_string(im)
     return res
@@ -100,12 +112,12 @@ def video_info(path):
     c=cv2.VideoCapture(path); fps=c.get(5) or 25; n=c.get(7)
     return {"fps":fps,"duration":n/fps,"width":int(c.get(3)),"height":int(c.get(4))}
 
-def detect_segment(path,start,end,step):
+def detect_segment(path,start,end,step,confidence=0.35):
     c=cv2.VideoCapture(path); t=start; frames=[]
     while t<end:
         c.set(cv2.CAP_PROP_POS_MSEC,t*1000); ok,f=c.read()
         if not ok: break
-        frames.append({"t":round(t,3),"objects":detect(f)}); t+=step
+        frames.append({"t":round(t,3),"objects":detect(f,confidence)}); t+=step
     return frames
 
 def burn(n=12):
