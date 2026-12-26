@@ -1,31 +1,75 @@
-import os, subprocess as sp, cv2, numpy as np
+import inspect, os, re, subprocess as sp, threading, cv2, numpy as np
 from PIL import Image, ImageOps, ImageEnhance, ImageFilter
-MODEL=os.getenv("MODEL_PATH","models/yolox_nano.onnx")
-NAMES="person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush".split(",")
-_net=None
-def detect(img,thr=0.35):
-    global _net
-    _net=_net or cv2.dnn.readNet(MODEL)
-    h,w=img.shape[:2]; r=min(416/h,416/w)
-    pad=np.full((416,416,3),114,np.uint8); s=cv2.resize(img,(int(w*r),int(h*r))); pad[:s.shape[0],:s.shape[1]]=s
-    _net.setInput(cv2.dnn.blobFromImage(pad)); out=_net.forward()[0]
-    grid,st=[],[]
-    for k in (8,16,32):
-        n=416//k; y,x=np.mgrid[:n,:n]; grid+=np.stack([x,y],-1).reshape(-1,2).tolist(); st+=[k]*n*n
-    st=np.array(st)[:,None]; xy=(out[:,:2]+grid)*st; wh=np.exp(out[:,2:4])*st
-    sc=out[:,4:5]*out[:,5:]; cls=sc.argmax(1); conf=sc.max(1)
-    boxes=np.hstack([xy-wh/2,wh])/r
-    right=np.clip(boxes[:,0]+boxes[:,2],0,w)
-    bottom=np.clip(boxes[:,1]+boxes[:,3],0,h)
-    boxes[:,0]=np.clip(boxes[:,0],0,w)
-    boxes[:,1]=np.clip(boxes[:,1],0,h)
-    boxes[:,2]=right-boxes[:,0]
-    boxes[:,3]=bottom-boxes[:,1]
-    valid=(boxes[:,2]>0)&(boxes[:,3]>0)
-    boxes,conf,cls=boxes[valid],conf[valid],cls[valid]
-    if not len(boxes): return []
-    keep=cv2.dnn.NMSBoxesBatched(boxes.tolist(),conf.tolist(),cls.tolist(),thr,0.45)
-    return [{"label":NAMES[cls[i]],"confidence":float(conf[i]),"box":[round(float(v)) for v in boxes[i]]} for i in np.array(keep).flatten()]
+DEFAULT_DETECTION_LABELS="person, bicycle, car, motorcycle, bus, truck, bird, butterfly, cat, dog, flower, plant, potted plant, bottle, cup, chair, laptop, phone, book, vase"
+GROUNDING_DINO_MODEL=os.getenv("GROUNDING_DINO_MODEL","IDEA-Research/grounding-dino-base")
+_grounding_processor=None
+_grounding_model=None
+_grounding_lock=threading.Lock()
+
+def normalize_detection_labels(labels=None):
+    values=re.split(r"[,;\n]+",labels) if isinstance(labels,str) else labels or DEFAULT_DETECTION_LABELS.split(",")
+    normalized=[]; seen=set()
+    for value in values:
+        label=re.sub(r"\s+"," ",str(value).strip().strip(".")).strip().lower()
+        label=re.sub(r"^(?:a|an|the)\s+","",label)
+        if label and label not in seen:
+            normalized.append(label); seen.add(label)
+    if not normalized:
+        raise ValueError("Enter at least one object name to detect.")
+    if len(normalized)>24:
+        raise ValueError("Choose no more than 24 object names per detection job.")
+    if any(len(label)>64 for label in normalized):
+        raise ValueError("Each object name must be 64 characters or fewer.")
+    if sum(len(label) for label in normalized)>512:
+        raise ValueError("Keep the object search list under 512 characters.")
+    return normalized
+
+def _load_grounding_dino():
+    global _grounding_processor, _grounding_model
+    if _grounding_model is None:
+        with _grounding_lock:
+            if _grounding_model is None:
+                import torch
+                from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
+                torch.set_num_threads(max(1,int(os.getenv("DETECTION_CPU_THREADS","2"))))
+                _grounding_processor=AutoProcessor.from_pretrained(GROUNDING_DINO_MODEL,local_files_only=True)
+                _grounding_model=AutoModelForZeroShotObjectDetection.from_pretrained(
+                    GROUNDING_DINO_MODEL,local_files_only=True
+                ).to("cpu").eval()
+    return _grounding_processor,_grounding_model
+
+def detect(img,thr=0.25,labels=None):
+    import torch
+    processor,model=_load_grounding_dino()
+    h,w=img.shape[:2]
+    names=normalize_detection_labels(labels)
+    phrases=[f"{'an' if name[0] in 'aeiou' else 'a'} {name}" for name in names]
+    rgb=Image.fromarray(cv2.cvtColor(img,cv2.COLOR_BGR2RGB))
+    inputs=processor(images=rgb,text=[phrases],return_tensors="pt")
+    with torch.inference_mode():
+        outputs=model(**inputs)
+    post_process=processor.post_process_grounded_object_detection
+    parameters=inspect.signature(post_process).parameters
+    threshold_name=next((name for name in ("threshold","box_threshold") if name in parameters),None)
+    if threshold_name is None:
+        raise RuntimeError("Installed Transformers version has an unsupported Grounding DINO threshold API.")
+    result=post_process(
+        outputs,inputs.input_ids,text_threshold=min(thr,0.25),target_sizes=[(h,w)],**{threshold_name:thr}
+    )[0]
+    detections=[]
+    names=result.get("text_labels") or result["labels"]
+    for box,score,name in zip(result["boxes"],result["scores"],names):
+        x1,y1,x2,y2=(float(value) for value in box.tolist())
+        left,top=max(0,min(w,x1)),max(0,min(h,y1))
+        right,bottom=max(left,min(w,x2)),max(top,min(h,y2))
+        if right<=left or bottom<=top: continue
+        label=re.sub(r"^(?:a|an|the)\s+","",str(name).strip(),flags=re.IGNORECASE)
+        detections.append({
+            "label":label,
+            "confidence":float(score.item()),
+            "box":[round(left),round(top),round(right-left),round(bottom-top)],
+        })
+    return detections
 
 def track(dets,prev,next_id):
     """Greedy IoU tracking between consecutive sampled frames."""
@@ -68,9 +112,11 @@ def image_op(src,out,p):
         from PIL import ExifTags
         o=Image.open(src); res.update(format=o.format,mode=o.mode,exif={str(ExifTags.TAGS.get(k,k)):str(x)[:100] for k,x in o.getexif().items()})
     if op=="detect":
-        confidence=float(p.get("confidence") or 0.35)
+        confidence=float(p.get("confidence") or 0.25)
         res["confidence"]=confidence
-        res["detections"]=detect(cv2.cvtColor(np.array(im.convert("RGB")),cv2.COLOR_RGB2BGR),confidence)
+        labels=normalize_detection_labels(p.get("labels"))
+        res["labels"]=labels
+        res["detections"]=detect(cv2.cvtColor(np.array(im.convert("RGB")),cv2.COLOR_RGB2BGR),confidence,labels)
     if op=="ocr":
         import pytesseract; res["text"]=pytesseract.image_to_string(im)
     return res
@@ -112,12 +158,12 @@ def video_info(path):
     c=cv2.VideoCapture(path); fps=c.get(5) or 25; n=c.get(7)
     return {"fps":fps,"duration":n/fps,"width":int(c.get(3)),"height":int(c.get(4))}
 
-def detect_segment(path,start,end,step,confidence=0.35):
+def detect_segment(path,start,end,step,confidence=0.25,labels=None):
     c=cv2.VideoCapture(path); t=start; frames=[]
     while t<end:
         c.set(cv2.CAP_PROP_POS_MSEC,t*1000); ok,f=c.read()
         if not ok: break
-        frames.append({"t":round(t,3),"objects":detect(f,confidence)}); t+=step
+        frames.append({"t":round(t,3),"objects":detect(f,confidence,labels)}); t+=step
     return frames
 
 def burn(n=12):

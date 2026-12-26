@@ -1,10 +1,10 @@
 # MediaFlow
-Run `docker compose up --build`, then open http://localhost:8000 (first build downloads YOLOX-Nano object-detection weights, Apache-2.0; first transcription downloads a Whisper model, MIT). Object detection runs locally on CPU; it uses no paid API or subscription. 4 GB RAM is a suggested minimum.
+Run `docker compose up --build`, then open http://localhost:8000 (the first build downloads Grounding DINO Base, Apache-2.0, and the faster-whisper tiny model, MIT). Detection and transcription run locally on CPU with no paid API or subscription. The first build needs internet and several GB of free disk; both default models are cached in the image for offline inference. Grounding DINO is larger and slower than YOLOX-Nano, so detection jobs run on one dedicated worker to limit memory use.
 
 Flow: browser → FastAPI → Redis → 3 Celery workers → shared storage; job records in PostgreSQL. Long video detection is split into 10-frame segments run as a Celery chord, then merged and tracked (IoU).
 
 - Value field: resize %, quality, angle, factor, trim seconds, or video sampling interval (default 0.5 s).
-- Object detection has an adjustable confidence threshold (default 35%): lower it to find more candidates, or raise it to reduce false matches. The free local model detects common COCO objects.
+- Object detection uses free, local, open-vocabulary Grounding DINO. Enter up to 24 comma-separated object names; the defaults include butterflies and flowers. Its confidence threshold starts at 25%: lower it to include more candidates (and possible false matches), or raise it to filter uncertain results. A high threshold can hide real objects.
 - More workers: copy a worker entry in docker-compose.yml. `CONCURRENCY` can be set in its environment.
 - Samples: `python scripts/make_samples.py` (synthetic, needs FFmpeg). Use your own photos or clips to see detections.
 - Tests: `docker compose run --rm api python -m pytest -q`

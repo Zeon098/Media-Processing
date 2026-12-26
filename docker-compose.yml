@@ -20,7 +20,10 @@ services:
   api:
     <<: *app
     ports: ["127.0.0.1:8000:8000"]
-  worker1: {<<: *worker, hostname: worker1}
+  worker1:
+    <<: *worker
+    hostname: worker1
+    command: sh -c 'WORKER_ID=$$HOSTNAME celery -A app.tasks worker -Q high_priority_queue,image_queue,audio_queue,video_queue,celery,detection_queue,high_priority_detection_queue -c $${CONCURRENCY:-1} -n $$HOSTNAME@%h -l info'
   worker2: {<<: *worker, hostname: worker2}
   worker3: {<<: *worker, hostname: worker3}
   redis:

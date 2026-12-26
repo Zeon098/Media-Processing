@@ -7,6 +7,7 @@ import "./app.css"
 const Chart = lazy(() => import("./Chart"))
 
 type Kind = "image" | "audio" | "video"
+const defaultDetectionLabels = "person, bicycle, car, motorcycle, bus, truck, bird, butterfly, cat, dog, flower, plant, potted plant, bottle, cup, chair, laptop, phone, book, vase"
 type Choice = { value: string; label: string }
 type ValueControl = {
   label: string
@@ -30,7 +31,7 @@ type Operation = {
 
 const catalog: Record<Kind, Operation[]> = {
   image: [
-    { id: "detect", label: "Find objects", description: "Run free, local object detection and show labeled boxes over the image.", confidence: true },
+    { id: "detect", label: "Find objects", description: "Search for named objects—including flowers, butterflies, and objects outside a fixed label list.", confidence: true },
     { id: "resize", label: "Resize image", description: "Scale the image or enter custom dimensions.", dimensions: true, value: { label: "Scale", default: 50, min: 10, max: 200, step: 5, unit: "%", hint: "A simple size reduction. Use custom dimensions for a specific pixel size." } },
     { id: "crop", label: "Center crop", description: "Keep the center of the image and crop away the edges.", value: { label: "Area to keep", default: 50, min: 1, max: 100, step: 1, unit: "%", hint: "This is the percentage kept in each direction; 100% keeps the whole image." } },
     { id: "compress", label: "Compress image", description: "Re-save the image using a quality setting.", value: { label: "Quality", default: 85, min: 20, max: 95, step: 1, unit: "/ 100", hint: "Lower quality usually means a smaller file. Some formats may ignore this setting." } },
@@ -69,7 +70,7 @@ const catalog: Record<Kind, Operation[]> = {
     ] } },
   ],
   video: [
-    { id: "detect", label: "Find objects in video", description: "Run free, local object detection on sampled frames and show boxes as the video plays.", confidence: true, value: { label: "Sample every", default: 0.5, min: 0.1, max: 5, step: 0.1, unit: "seconds", hint: "Smaller intervals check more frames and take longer. Minimum is 0.1 seconds." } },
+    { id: "detect", label: "Find objects in video", description: "Search sampled frames for named objects and show labeled boxes as the video plays.", confidence: true, value: { label: "Sample every", default: 0.5, min: 0.1, max: 5, step: 0.1, unit: "seconds", hint: "Smaller intervals check more frames and take longer. Minimum is 0.1 seconds." } },
     { id: "resize", label: "Resize video", description: "Choose a standard output height or enter custom dimensions.", dimensions: true },
     { id: "720p", label: "Resize to 720p", description: "Scale to 720 pixels high while keeping the original proportions." },
     { id: "480p", label: "Resize to 480p", description: "Scale to 480 pixels high while keeping the original proportions." },
@@ -157,7 +158,8 @@ function UploadPanel({ initialKind }: { initialKind?: Kind }) {
   const [operation, setOperation] = useState(defaults[initialKind || "image"])
   const [files, setFiles] = useState<File[]>([])
   const [value, setValue] = useState("")
-  const [confidence, setConfidence] = useState("0.35")
+  const [confidence, setConfidence] = useState("0.25")
+  const [detectionLabels, setDetectionLabels] = useState(defaultDetectionLabels)
   const [priority, setPriority] = useState("normal")
   const [imageCustom, setImageCustom] = useState(false)
   const [videoSize, setVideoSize] = useState("480")
@@ -181,10 +183,14 @@ function UploadPanel({ initialKind }: { initialKind?: Kind }) {
   const unsupportedError = files.find(f => !fileKind(f)) ? "One or more files have an unsupported file extension." : ""
   const oversizedFile = files.find(file => file.size > maxUploadMb * 1024 * 1024)
   const sizeError = oversizedFile ? `${oversizedFile.name} is larger than the ${maxUploadMb} MB per-file limit.` : ""
+  const detectionLabelCount = detectionLabels.split(/[,;\n]+/).map(label => label.trim()).filter(Boolean).length
+  const detectionLabelsError = selected.confidence && (!detectionLabelCount || detectionLabelCount > 24 || detectionLabels.length > 512)
+    ? "Enter 1–24 object names in 512 characters or fewer, separated by commas."
+    : ""
   const dimensionError = selected.dimensions && ((kind === "image" && imageCustom) || (kind === "video" && videoSize === "custom")) && !width && !height
     ? "Enter a width or height for the custom output size."
     : ""
-  const canSubmit = files.length > 0 && !countError && !mixedError && !unsupportedError && !sizeError && !dimensionError && !submitting
+  const canSubmit = files.length > 0 && !countError && !mixedError && !unsupportedError && !sizeError && !dimensionError && !detectionLabelsError && !submitting
 
   useEffect(() => {
     const config = catalog[kind].find(op => op.id === operation)
@@ -235,6 +241,7 @@ function UploadPanel({ initialKind }: { initialKind?: Kind }) {
     body.append("op", operation)
     body.append("value", value || "0")
     body.append("confidence", confidence)
+    if (selected.confidence) body.append("labels", detectionLabels)
     body.append("priority", priority)
     let outputWidth = ""
     let outputHeight = ""
@@ -311,11 +318,15 @@ function UploadPanel({ initialKind }: { initialKind?: Kind }) {
         <p className="field-hint">{valueControl.hint}</p>
       </div>}
       {selected.confidence && <div className="value-control">
-        <div className="value-control-heading"><label className="field-label" htmlFor="detection-confidence">Detection confidence</label>
+        <label className="field-label" htmlFor="detection-labels">Objects to look for</label>
+        <textarea id="detection-labels" rows={3} maxLength={512} value={detectionLabels}
+          onChange={e => setDetectionLabels(e.target.value)} aria-describedby="detection-labels-hint" />
+        <p className="field-hint" id="detection-labels-hint">Separate names with commas. Flower and butterfly are included; edit the list to search for other objects. Up to 24 names.</p>
+        <div className="value-control-heading"><label className="field-label" htmlFor="detection-confidence">Minimum confidence</label>
           <output htmlFor="detection-confidence">{Math.round(Number(confidence) * 100)}%</output></div>
         <input id="detection-confidence" type="range" min="0.1" max="0.8" step="0.05" value={confidence}
           onChange={e => setConfidence(e.target.value)} />
-        <p className="field-hint">Lower it to find more possible objects (with more false matches); raise it for fewer, more certain boxes. Runs locally with no paid API.</p>
+        <p className="field-hint">Lower values show more candidates but can add false matches. High values can hide real objects. Detection runs locally with no paid API.</p>
       </div>}
 
       {selected.dimensions && kind === "image" && <div className="size-controls">
@@ -362,7 +373,7 @@ function UploadPanel({ initialKind }: { initialKind?: Kind }) {
         <button type="button" className="text-button" onClick={() => { setFiles([]); setMessage("") }}>Clear all</button></div>}
       {files.length > 0 && <div className="file-grid">{files.map((file, index) =>
         <FileCard key={`${file.name}-${file.lastModified}-${index}`} file={file} onRemove={() => setFiles(current => current.filter((_, i) => i !== index))} />)}</div>}
-      {(countError || mixedError || unsupportedError || sizeError || dimensionError) && <div className="notice error-notice" role="alert">{countError || mixedError || unsupportedError || sizeError || dimensionError}</div>}
+      {(countError || mixedError || unsupportedError || sizeError || dimensionError || detectionLabelsError) && <div className="notice error-notice" role="alert">{countError || mixedError || unsupportedError || sizeError || dimensionError || detectionLabelsError}</div>}
     </section>
 
     <div className="submit-row">

@@ -7,6 +7,9 @@ psycopg2-binary
 opencv-python-headless
 numpy
 pillow
+torch>=2.5,<3
+torchvision>=0.20,<1
+transformers>=4.51,<5
 pytesseract
 faster-whisper
 pytest

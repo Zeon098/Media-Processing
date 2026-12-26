@@ -35,7 +35,7 @@ def beat(**_):
 celery=Celery("mf",broker=REDIS,backend=REDIS)
 celery.conf.update(task_acks_late=True,worker_prefetch_multiplier=1,task_time_limit=3600,
   broker_transport_options={"queue_order_strategy":"priority"},
-  task_routes={"app.tasks.segment":{"queue":"video_queue"},"app.tasks.chunk":{"queue":"audio_queue"}})
+  task_routes={"app.tasks.segment":{"queue":"detection_queue"},"app.tasks.chunk":{"queue":"audio_queue"}})
 
 def new(kind,name,params,parent=None):
     i=str(uuid.uuid4())
@@ -103,8 +103,9 @@ def run(self,i):
         if j.kind=="video" and p["op"]=="detect":
             info=E.video_info(src); d=info["duration"]; step=max(float(p.get("value") or 0.5),0.1); size=step*10
             parts=[]; k=0
+            queue="high_priority_detection_queue" if p.get("priority")=="high" else "detection_queue"
             while k*size<d:
-                a=k*size; parts.append(segment.s(new("segment",f"{a:.0f}s",{},i),src,a,min(a+size,d),step)); k+=1
+                a=k*size; parts.append(segment.s(new("segment",f"{a:.0f}s",{},i),src,a,min(a+size,d),step).set(queue=queue)); k+=1
             chord(parts)(merge.s(i,info)); return
         ext=os.path.splitext(src)[1]
         if p["op"] in ("waveform","histogram"): ext=".png"
@@ -121,8 +122,10 @@ def run(self,i):
 def segment(self,i,src,a,b,step):
     def work():
         parent=get(i).parent
-        confidence=get(parent).params.get("confidence",0.35) if parent else 0.35
-        f=E.detect_segment(src,a,b,step,confidence); done(i,{"frames":len(f)}); return f
+        params=get(parent).params if parent else {}
+        confidence=params.get("confidence",0.25)
+        labels=params.get("labels",E.DEFAULT_DETECTION_LABELS)
+        f=E.detect_segment(src,a,b,step,confidence,labels); done(i,{"frames":len(f)}); return f
     return guard(self,i,work)
 
 @celery.task
@@ -132,7 +135,7 @@ def merge(parts,i,info):
     counts={}
     for o in {o["id"]:o for f in frames for o in f["objects"]}.values(): counts[o["label"]]=counts.get(o["label"],0)+1
     params=get(i).params
-    done(i,{**info,"step":params.get("value") or 0.5,"confidence":params.get("confidence",0.35),"frames":frames,"counts":counts})
+    done(i,{**info,"step":params.get("value") or 0.5,"confidence":params.get("confidence",0.25),"labels":params.get("labels",E.DEFAULT_DETECTION_LABELS.split(",")),"frames":frames,"counts":counts})
 
 @celery.task
 def unit(): E.burn()

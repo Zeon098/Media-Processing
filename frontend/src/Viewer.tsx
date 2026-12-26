@@ -195,6 +195,7 @@ export default function Viewer({ id }: { id: string }) {
 
   const result = job.result || {}
   const imageObjects = result.detections || []
+  const imageDetectionJob = job.kind === "image" && job.op === "detect"
   const displayWidth = imageDisplaySize[0] || imageDimensions[0]
   const displayHeight = imageDisplaySize[1] || imageDimensions[1]
   const currentFrame = frameAt(currentTime)
@@ -231,11 +232,12 @@ export default function Viewer({ id }: { id: string }) {
         {frames.length > 0 && <canvas className="video-box-overlay" ref={canvasRef} aria-hidden="true" />}
       </div>}
     </div>}
-    {(imageObjects.length > 0 || frames.length > 0) && <div className="viewer-toolbar">
-      <button className="secondary-button" type="button" onClick={() => setShowBoxes(current => !current)}>{showBoxes ? "Hide detection boxes" : "Show detection boxes"}</button>
-      {imageObjects.length > 0 && <span>{imageObjects.length} object{imageObjects.length === 1 ? "" : "s"} found</span>}
+    {(imageDetectionJob || frames.length > 0) && <div className="viewer-toolbar">
+      {(imageObjects.length > 0 || frames.length > 0) && <button className="secondary-button" type="button" onClick={() => setShowBoxes(current => !current)}>{showBoxes ? "Hide detection boxes" : "Show detection boxes"}</button>}
+      {imageDetectionJob && <span>{imageObjects.length} match{imageObjects.length === 1 ? "" : "es"}{result.labels?.length > 0 ? ` · searched: ${result.labels.join(", ")}` : ""}</span>}
       {frames.length > 0 && <span>{frames.length} frames analyzed · {result.counts && Object.entries(result.counts).map(([label, count]) => `${label}: ${count}`).join(" · ")}</span>}
     </div>}
+    {imageDetectionJob && imageObjects.length === 0 && <div className="notice info-notice">No objects matched this search. Try lowering the minimum confidence or adding the object’s name to the search list.</div>}
     {frames.length > 0 && <div className="video-analysis-controls">
       <label htmlFor="frame-seek">Detection timeline</label>
       <input id="frame-seek" type="range" min="0" max={result.duration || 1} step="0.05" value={currentTime}

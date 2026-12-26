@@ -2,7 +2,7 @@ import os, time, uuid, redis
 from fastapi import FastAPI, UploadFile, Form, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
-from . import tasks as T, storage
+from . import tasks as T, storage, engine as E
 from alembic import command
 from alembic.config import Config
 import io, zipfile, base64, secrets
@@ -25,7 +25,10 @@ def init():
         try: return command.upgrade(Config("alembic.ini"),"head")
         except Exception: time.sleep(1)
 @app.post("/api/jobs")
-def submit(files:list[UploadFile],op:str=Form("detect"),value:float=Form(0),width:int=Form(0),height:int=Form(0),priority:str=Form('normal'),confidence:float=Form(0.35)):
+def submit(files:list[UploadFile],op:str=Form("detect"),value:float=Form(0),width:int=Form(0),height:int=Form(0),priority:str=Form('normal'),confidence:float=Form(0.25),labels:str=Form(E.DEFAULT_DETECTION_LABELS)):
+    if op=="detect":
+        try: detection_labels=E.normalize_detection_labels(labels)
+        except ValueError as e: raise HTTPException(422,str(e)) from e
     saved=[]
     for f in files:
         ext=os.path.splitext(f.filename or "")[1].lower()
@@ -44,9 +47,12 @@ def submit(files:list[UploadFile],op:str=Form("detect"),value:float=Form(0),widt
     else: groups=[(*x,[x[2]]) for x in saved]
     ids=[]
     for kind,name,src,srcs in groups:
-        i=T.new(kind,name,{"op":op,"value":value,"confidence":max(0.05,min(confidence,0.9)),"src":src,"srcs":srcs,"width":max(0,min(width,7680)),"height":max(0,min(height,4320))})
+        params={"op":op,"value":value,"confidence":max(0.05,min(confidence,0.9)),"src":src,"srcs":srcs,"width":max(0,min(width,7680)),"height":max(0,min(height,4320)),"priority":priority}
+        if op=="detect": params["labels"]=detection_labels
+        i=T.new(kind,name,params)
         T.add(T.Media(job_id=i,name=name,kind=kind,path=src,size=os.path.getsize(src)))
-        T.run.apply_async((i,),task_id=i,queue="high_priority_queue" if priority=="high" else f"{kind}_queue"); ids.append(i)
+        queue=("high_priority_detection_queue" if priority=="high" else "detection_queue") if op=="detect" else "high_priority_queue" if priority=="high" else f"{kind}_queue"
+        T.run.apply_async((i,),task_id=i,queue=queue); ids.append(i)
     return ids
 @app.post("/api/jobs/{i}/cancel")
 def cancel(i:str):
@@ -82,7 +88,7 @@ def file(name:str):
     storage.fetch(p)
     if not os.path.isfile(p) or name.endswith(".sqlite"): raise HTTPException(404)
     return FileResponse(p)
-QUEUES="high_priority_queue image_queue audio_queue video_queue celery".split()
+QUEUES="high_priority_queue high_priority_detection_queue detection_queue image_queue audio_queue video_queue celery".split()
 @app.get("/api/workers")
 def workers():
     i=T.celery.control.inspect(timeout=1); active=i.active() or {}; out=[]
