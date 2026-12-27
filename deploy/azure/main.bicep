@@ -14,7 +14,7 @@ param sshPublicKey string
 param sshAllowedSourceAddressPrefix string
 
 @description('An 8-GiB VM is recommended for the local vision model.')
-param vmSize string = 'Standard_B2ms'
+param vmSize string = 'Standard_D2as_v4'
 
 var vnetName = '${vmName}-vnet'
 var nsgName = '${vmName}-nsg'
@@ -101,6 +101,9 @@ resource publicIp 'Microsoft.Network/publicIPAddresses@2023-11-01' = {
   properties: {
     publicIPAllocationMethod: 'Static'
     publicIPAddressVersion: 'IPv4'
+    dnsSettings: {
+      domainNameLabel: vmName
+    }
   }
 }
 
@@ -183,4 +186,5 @@ resource vm 'Microsoft.Compute/virtualMachines@2024-03-01' = {
 
 output vmName string = vm.name
 output publicIp string = publicIp.properties.ipAddress
+output publicFqdn string = publicIp.properties.dnsSettings.fqdn
 output sshCommand string = 'ssh -i <private-key-path> ${adminUsername}@${publicIp.properties.ipAddress}'

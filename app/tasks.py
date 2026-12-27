@@ -33,8 +33,9 @@ def beat(**_):
         w.last_seen=time.time(); s.add(w); s.commit()
 
 celery=Celery("mf",broker=REDIS,backend=REDIS)
-celery.conf.update(task_acks_late=True,worker_prefetch_multiplier=1,task_time_limit=3600,
-  broker_transport_options={"queue_order_strategy":"priority"},
+celery.conf.update(task_acks_late=True,task_reject_on_worker_lost=True,worker_prefetch_multiplier=1,task_time_limit=3600,
+  broker_transport_options={"queue_order_strategy":"priority","visibility_timeout":7200},
+  result_backend_transport_options={"visibility_timeout":7200},
   task_routes={"app.tasks.segment":{"queue":"detection_queue"},"app.tasks.chunk":{"queue":"audio_queue"}})
 
 def new(kind,name,params,parent=None):

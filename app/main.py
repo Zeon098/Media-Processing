@@ -111,7 +111,7 @@ def stats():
           "avg_s":sum(d)/len(d) if d else 0,"input_bytes":sum(kinds.values()),"output_bytes":sum(x.size for x in out),"by_kind":kinds}
 @app.get("/api/settings")
 def settings():
-    return {"max_upload_mb":MAX//1024//1024,"whisper_model":os.getenv("WHISPER_MODEL","tiny"),"blob_storage":bool(storage.CS),"login":bool(os.getenv("APP_PASSWORD"))}
+    return {"max_upload_mb":MAX//1024//1024,"whisper_model":os.getenv("WHISPER_MODEL","tiny"),"blob_storage":storage.enabled(),"login":bool(os.getenv("APP_PASSWORD"))}
 @app.post("/api/benchmark")
 def bench(n:int=12):
     w=len(T.celery.control.ping(timeout=1))

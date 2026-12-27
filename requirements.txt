@@ -15,3 +15,4 @@ faster-whisper
 pytest
 alembic
 azure-storage-blob
+azure-identity

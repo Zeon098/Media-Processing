@@ -26,4 +26,5 @@ fi
 chmod 600 .env
 compose=(docker compose -f docker-compose.yml -f deploy/azure/docker-compose.yml)
 "${compose[@]}" config --quiet
-"${compose[@]}" up -d --build api worker1 worker2 db redis caddy
+"${compose[@]}" build api
+"${compose[@]}" up -d --no-build api worker1 worker2 db redis caddy
